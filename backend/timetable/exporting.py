@@ -175,48 +175,9 @@ def _teacher_category_counts(sessions):
 
 
 def _write_coefficient_block(
-    ws, teacher, sessions, start_row, days, slots
+    ws, teacher, sessions, start_row, slots, weeks_count
 ):
-    """写参数区、按周工作量、按周系数明细和绩效结果。"""
-    range_start, range_end = days[0], days[-1]
-    weeks = []
-    cur = range_start - timedelta(days=range_start.weekday())
-    while cur <= range_end:
-        week_end = cur + timedelta(days=6)
-        inter_start = max(cur, range_start)
-        inter_end = min(week_end, range_end)
-        if inter_start <= inter_end:
-            weeks.append(
-                {
-                    "start": cur,
-                    "label": (
-                        f"{inter_start.month}.{inter_start.day}"
-                        f"~{inter_end.month}.{inter_end.day}"
-                    ),
-                }
-            )
-        cur += timedelta(days=7)
-    week_starts = [w["start"] for w in weeks]
-
-    week_counts = {
-        week_start: {
-            "workday_course": 0,
-            "workday_study": 0,
-            "weekend_course": 0,
-            "weekend_study": 0,
-        }
-        for week_start in week_starts
-    }
-    for s in sessions:
-        week_start = s.date - timedelta(days=s.date.weekday())
-        counts = week_counts.get(week_start)
-        if counts is None:
-            continue
-        kind = s.time_slot.report_group.kind
-        prefix = "weekend" if _is_weekend(s.date) else "workday"
-        suffix = "course" if kind == ReportGroup.Kind.COURSE else "study"
-        counts[f"{prefix}_{suffix}"] += 1
-
+    """写参数区、系数明细和区间绩效结果。"""
     class_rows = sorted(
         {
             (
@@ -236,11 +197,9 @@ def _write_coefficient_block(
     )
     detail_counts: dict[tuple, int] = defaultdict(int)
     for s in sessions:
-        week_start = s.date - timedelta(days=s.date.weekday())
         day_type = "周末" if _is_weekend(s.date) else "工作日"
         detail_counts[
             (
-                week_start,
                 day_type,
                 s.time_slot_id,
                 s.school_class_id,
@@ -253,7 +212,7 @@ def _write_coefficient_block(
 
     params = [
         ("教师系数", CROSS_GRADE_COEFFICIENT if teacher.is_cross_grade else 1.0),
-        ("满课系数", float(teacher.full_load_score)),
+        ("每周满课系数", float(teacher.full_load_score)),
         ("超额倍数", EXCESS_COEFFICIENT),
     ]
     param_start = title_row + 1
@@ -268,34 +227,11 @@ def _write_coefficient_block(
             ws.cell(row=r, column=c).border = _BORDER
             ws.cell(row=r, column=c).alignment = _CENTER
 
-    weekly_title_row = param_start + len(params) + 1
-    ws.cell(row=weekly_title_row, column=1, value="按周工作量（不满一周按一周）").font = Font(
-        bold=True
-    )
-    weekly_headers = [
-        "周次",
-        "周一至周五课",
-        "周一至周五自习",
-        "周六日课",
-        "周六日自习",
-        "总课时",
-        "系数合计（未计超额）",
-        "满课系数",
-        "超额系数",
-        "最终绩效",
-    ]
-    weekly_header_row = weekly_title_row + 1
-    for col, head in enumerate(weekly_headers, start=1):
-        ws.cell(row=weekly_header_row, column=col, value=head)
-    weekly_first_row = weekly_header_row + 1
-    weekly_last_row = weekly_first_row + len(weeks) - 1
-
-    detail_title_row = weekly_last_row + 2
-    ws.cell(row=detail_title_row, column=1, value="系数明细（按周）").font = Font(
+    detail_title_row = param_start + len(params) + 1
+    ws.cell(row=detail_title_row, column=1, value="系数明细").font = Font(
         bold=True
     )
     detail_headers = [
-        "周次",
         "节次",
         "班级",
         "学科",
@@ -313,122 +249,75 @@ def _write_coefficient_block(
         ws.cell(row=header_row, column=col, value=head)
 
     teacher_coef_cell = f"$B${param_rows['教师系数']}"
-    threshold_cell = f"$B${param_rows['满课系数']}"
+    threshold_week_cell = f"$B${param_rows['每周满课系数']}"
     excess_cell = f"$B${param_rows['超额倍数']}"
-    slot_by_id = {slot.id: slot for slot in slots}
 
     first_detail_row = header_row + 1
     r = first_detail_row
-    for week_start, week_label in [(w["start"], w["label"]) for w in weeks]:
-        for day_type in ("工作日", "周末"):
-            for slot in slots:
-                for _, class_id, class_name, is_key_class in class_rows:
-                    for _, subject_id, subject_name, is_main in subject_rows:
-                        count = detail_counts.get(
-                            (
-                                week_start,
-                                day_type,
-                                slot.id,
-                                class_id,
-                                subject_id,
-                            ),
-                            0,
-                        )
-                        if not count:
-                            continue
-                        kind = slot.report_group.kind
-                        class_factor = (
-                            KEY_CLASS_COEFFICIENT
-                            if is_main and is_key_class
-                            else 1.0
-                        )
-                        ws.cell(row=r, column=1, value=week_label)
-                        ws.cell(row=r, column=2, value=slot.name)
-                        ws.cell(row=r, column=3, value=class_name)
-                        ws.cell(row=r, column=4, value=subject_name)
-                        ws.cell(row=r, column=5, value=CATEGORY_LABEL[kind])
-                        ws.cell(row=r, column=6, value=day_type)
-                        ws.cell(row=r, column=7, value=count)
-                        ws.cell(row=r, column=8, value=float(slot.coefficient))
-                        ws.cell(row=r, column=9, value=class_factor)
-                        ws.cell(row=r, column=10, value=f"={teacher_coef_cell}")
-                        ws.cell(row=r, column=11, value=f"=H{r}*I{r}*J{r}")
-                        ws.cell(row=r, column=12, value=f"=G{r}*K{r}")
-                        ws.cell(row=r, column=8).fill = _EDIT_FILL
-                        ws.cell(row=r, column=9).fill = _EDIT_FILL
-                        ws.cell(row=r, column=10).fill = _CALC_FILL
-                        ws.cell(row=r, column=11).fill = _CALC_FILL
-                        ws.cell(row=r, column=12).fill = _CALC_FILL
-                        for c in range(8, 13):
-                            ws.cell(row=r, column=c).number_format = "0.000"
-                        r += 1
+    for day_type in ("工作日", "周末"):
+        for slot in slots:
+            for _, class_id, class_name, is_key_class in class_rows:
+                for _, subject_id, subject_name, is_main in subject_rows:
+                    count = detail_counts.get(
+                        (day_type, slot.id, class_id, subject_id), 0
+                    )
+                    if not count:
+                        continue
+                    kind = slot.report_group.kind
+                    class_factor = (
+                        KEY_CLASS_COEFFICIENT
+                        if is_main and is_key_class
+                        else 1.0
+                    )
+                    ws.cell(row=r, column=1, value=slot.name)
+                    ws.cell(row=r, column=2, value=class_name)
+                    ws.cell(row=r, column=3, value=subject_name)
+                    ws.cell(row=r, column=4, value=CATEGORY_LABEL[kind])
+                    ws.cell(row=r, column=5, value=day_type)
+                    ws.cell(row=r, column=6, value=count)
+                    ws.cell(row=r, column=7, value=float(slot.coefficient))
+                    ws.cell(row=r, column=8, value=class_factor)
+                    ws.cell(row=r, column=9, value=f"={teacher_coef_cell}")
+                    ws.cell(row=r, column=10, value=f"=G{r}*H{r}*I{r}")
+                    ws.cell(row=r, column=11, value=f"=F{r}*J{r}")
+                    ws.cell(row=r, column=7).fill = _EDIT_FILL
+                    ws.cell(row=r, column=8).fill = _EDIT_FILL
+                    ws.cell(row=r, column=9).fill = _CALC_FILL
+                    ws.cell(row=r, column=10).fill = _CALC_FILL
+                    ws.cell(row=r, column=11).fill = _CALC_FILL
+                    for c in range(7, 12):
+                        ws.cell(row=r, column=c).number_format = "0.000"
+                    r += 1
     detail_end_row = r - 1
 
     total_row = r
     ws.cell(row=total_row, column=1, value="合计")
     ws.cell(
         row=total_row,
-        column=7,
-        value=f"=SUM(G{first_detail_row}:G{detail_end_row})",
+        column=6,
+        value=f"=SUM(F{first_detail_row}:F{detail_end_row})",
     )
     ws.cell(
         row=total_row,
-        column=12,
-        value=f"=SUM(L{first_detail_row}:L{detail_end_row})",
+        column=11,
+        value=f"=SUM(K{first_detail_row}:K{detail_end_row})",
     )
-    for c in range(1, 13):
+    for c in range(1, 12):
         ws.cell(row=total_row, column=c).font = Font(bold=True)
         ws.cell(row=total_row, column=c).fill = _CALC_FILL
 
     for row in range(header_row, total_row + 1):
-        for col in range(1, 13):
+        for col in range(1, 12):
             cell = ws.cell(row=row, column=col)
             cell.border = _BORDER
             cell.alignment = _CENTER
-    for col in range(1, 13):
+    for col in range(1, 12):
         ws.cell(row=header_row, column=col).font = Font(bold=True)
-
-    # 按周工作量：原始节数为静态值，系数/超额/最终绩效为公式。
-    for i, week in enumerate(weeks):
-        row = weekly_first_row + i
-        counts = week_counts[week["start"]]
-        total_count = sum(counts.values())
-        ws.cell(row=row, column=1, value=week["label"])
-        ws.cell(row=row, column=2, value=counts["workday_course"])
-        ws.cell(row=row, column=3, value=counts["workday_study"])
-        ws.cell(row=row, column=4, value=counts["weekend_course"])
-        ws.cell(row=row, column=5, value=counts["weekend_study"])
-        ws.cell(row=row, column=6, value=total_count)
-        ws.cell(
-            row=row,
-            column=7,
-            value=(
-                f"=SUMIF($A${first_detail_row}:$A${detail_end_row},"
-                f"$A{row},$L${first_detail_row}:$L${detail_end_row})"
-            ),
-        )
-        ws.cell(row=row, column=8, value=f"={threshold_cell}")
-        ws.cell(row=row, column=9, value=f"=MAX(0,G{row}-H{row})")
-        ws.cell(
-            row=row,
-            column=10,
-            value=f"=IF(G{row}<=H{row},G{row},H{row}+I{row}*{excess_cell})",
-        )
-        for c in (7, 8, 9, 10):
-            ws.cell(row=row, column=c).number_format = "0.000"
-            ws.cell(row=row, column=c).fill = _CALC_FILL
-
-    for row in range(weekly_header_row, weekly_last_row + 1):
-        for col in range(1, 11):
-            cell = ws.cell(row=row, column=col)
-            cell.border = _BORDER
-            cell.alignment = _CENTER
-    for col in range(1, 11):
-        ws.cell(row=weekly_header_row, column=col).font = Font(bold=True)
 
     result_start = total_row + 2
     ws.cell(row=result_start, column=1, value="绩效结果").font = Font(bold=True)
     category_counts = _teacher_category_counts(sessions)
+    result_rows = {}
     results = [
         (
             "原始正课节数",
@@ -441,15 +330,10 @@ def _write_coefficient_block(
         ("原始总节数", category_counts["total"]),
         (
             "系数合计（未计超额）",
-            f"=SUM(L{first_detail_row}:L{detail_end_row})",
+            f"=SUM(K{first_detail_row}:K{detail_end_row})",
         ),
-        ("周数", len(weeks)),
-        (
-            "按周绩效合计",
-            f"=SUM(J{weekly_first_row}:J{weekly_last_row})",
-        ),
+        ("周数", weeks_count),
     ]
-    result_rows = {}
     for i, (label, value) in enumerate(results):
         row = result_start + 1 + i
         ws.cell(row=row, column=1, value=label)
@@ -458,14 +342,45 @@ def _write_coefficient_block(
         for c in (1, 2):
             ws.cell(row=row, column=c).border = _BORDER
             ws.cell(row=row, column=c).alignment = _CENTER
-        if i >= 3:
-            ws.cell(row=row, column=2).fill = _CALC_FILL
-    for i in range(3, len(results)):
-        ws.cell(row=result_start + 1 + i, column=2).number_format = "0.000"
+
+    coeff_row = result_rows["系数合计（未计超额）"]
+    weeks_row = result_rows["周数"]
+    threshold_row = result_start + len(results) + 1
+    excess_row = threshold_row + 1
+    final_row = threshold_row + 2
+    ws.cell(row=threshold_row, column=1, value="满课阈值")
+    ws.cell(
+        row=threshold_row,
+        column=2,
+        value=f"=B{weeks_row}*{threshold_week_cell}",
+    )
+    ws.cell(row=excess_row, column=1, value="超额系数")
+    ws.cell(
+        row=excess_row,
+        column=2,
+        value=f"=MAX(0,B{coeff_row}-B{threshold_row})",
+    )
+    ws.cell(row=final_row, column=1, value="最终绩效")
+    ws.cell(
+        row=final_row,
+        column=2,
+        value=(
+            f"=IF(B{coeff_row}<=B{threshold_row},B{coeff_row},"
+            f"B{threshold_row}+B{excess_row}*{excess_cell})"
+        ),
+    )
+    for row in (threshold_row, excess_row, final_row):
+        for c in (1, 2):
+            ws.cell(row=row, column=c).border = _BORDER
+            ws.cell(row=row, column=c).alignment = _CENTER
+        ws.cell(row=row, column=2).fill = _CALC_FILL
+        ws.cell(row=row, column=2).number_format = "0.000"
+    ws.cell(row=coeff_row, column=2).fill = _CALC_FILL
+    ws.cell(row=coeff_row, column=2).number_format = "0.000"
 
     return {
-        "note_start": result_start + len(results) + 2,
-        "final_row": result_rows["按周绩效合计"],
+        "note_start": final_row + 2,
+        "final_row": final_row,
         "detail_first": first_detail_row,
         "detail_last": detail_end_row,
         **category_counts,
@@ -473,7 +388,7 @@ def _write_coefficient_block(
 
 
 def _write_teacher_sheet(
-    ws, teacher, days, slots, sess_map, teacher_sessions
+    ws, teacher, days, slots, sess_map, teacher_sessions, weeks_count
 ):
     headers = ["日期", "星期"] + [s.name for s in slots] + ["合计"]
     for col, head in enumerate(headers, start=1):
@@ -605,8 +520,8 @@ def _write_teacher_sheet(
             teacher,
             teacher_sessions,
             end_row + 2,
-            days,
             slots,
+            weeks_count,
         )
 
     note_start = summary["note_start"] if summary else total_row + 2
@@ -632,7 +547,7 @@ def _write_teacher_sheet(
 
     ws.row_dimensions[1].height = 22
     ws.column_dimensions["A"].width = 12
-    ws.column_dimensions["B"].width = 6
+    ws.column_dimensions["B"].width = 12
     for c in range(3, ncols + 1):
         ws.column_dimensions[get_column_letter(c)].width = 10
     ws.freeze_panes = "C2"
@@ -666,22 +581,22 @@ def _write_summary_sheet(ws, rows):
         ws.cell(
             row=r,
             column=3,
-            value=f'=SUMIFS({ref("L")},{ref("E")},"正课",{ref("F")},"工作日")',
+            value=f'=SUMIFS({ref("K")},{ref("D")},"正课",{ref("E")},"工作日")',
         )
         ws.cell(
             row=r,
             column=4,
-            value=f'=SUMIFS({ref("L")},{ref("E")},"自习",{ref("F")},"工作日")',
+            value=f'=SUMIFS({ref("K")},{ref("D")},"自习",{ref("E")},"工作日")',
         )
         ws.cell(
             row=r,
             column=5,
-            value=f'=SUMIFS({ref("L")},{ref("E")},"正课",{ref("F")},"周末")',
+            value=f'=SUMIFS({ref("K")},{ref("D")},"正课",{ref("E")},"周末")',
         )
         ws.cell(
             row=r,
             column=6,
-            value=f'=SUMIFS({ref("L")},{ref("E")},"自习",{ref("F")},"周末")',
+            value=f'=SUMIFS({ref("K")},{ref("D")},"自习",{ref("E")},"周末")',
         )
         ws.cell(
             row=r,
@@ -711,9 +626,13 @@ def _write_summary_sheet(ws, rows):
     ws.freeze_panes = "C2"
 
 
-def build_teacher_workbook(start: date, end: date) -> openpyxl.Workbook:
+def build_teacher_workbook(
+    start: date, end: date, weeks_count: int
+) -> openpyxl.Workbook:
     if start > end:
         raise BusinessException(message="起始日期不能晚于结束日期")
+    if weeks_count < 1:
+        raise BusinessException(message="周数应为正整数")
 
     slots = list(
         TimeSlot.objects.filter(
@@ -792,6 +711,7 @@ def build_teacher_workbook(start: date, end: date) -> openpyxl.Workbook:
             slots,
             by_teacher.get(teacher.id, {}),
             sessions_by_teacher.get(teacher.id, []),
+            weeks_count,
         )
         if result:
             summary_rows.append(

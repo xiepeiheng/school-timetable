@@ -421,6 +421,7 @@ class ExportViewSet(viewsets.ViewSet):
     def teacher_sheets(self, request):
         start = request.query_params.get("start", "")
         end = request.query_params.get("end", "")
+        weeks = request.query_params.get("weeks", "")
         try:
             start_date = date.fromisoformat(start)
             end_date = date.fromisoformat(end)
@@ -428,14 +429,20 @@ class ExportViewSet(viewsets.ViewSet):
             raise BusinessException(message="日期格式应为 YYYY-MM-DD")
         if start_date > end_date:
             raise BusinessException(message="起始日期不能晚于结束日期")
+        try:
+            weeks_count = int(weeks)
+        except ValueError:
+            raise BusinessException(message="周数应为正整数")
+        if weeks_count < 1:
+            raise BusinessException(message="周数应为正整数")
 
-        workbook = build_teacher_workbook(start_date, end_date)
+        workbook = build_teacher_workbook(start_date, end_date, weeks_count)
         response = HttpResponse(
             content_type=(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             )
         )
-        filename = f"教师个人课表_{start}_{end}.xlsx"
+        filename = f"教师个人课表_{start}_{end}_{weeks_count}周.xlsx"
         response["Content-Disposition"] = (
             f"attachment; filename*=UTF-8''{quote(filename)}"
         )

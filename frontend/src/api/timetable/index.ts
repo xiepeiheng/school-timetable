@@ -165,5 +165,8 @@ export const reqTeacherTimetable = (params: {
   })
 
 // ── 导出 ──
-export const reqExportTeacherSheets = (params: { start: string; end: string }) =>
-  http.get<Blob>("/export/teacher-sheets/", { params, responseType: "blob" })
+export const reqExportTeacherSheets = (params: {
+  start: string
+  end: string
+  weeks: number
+}) => http.get<Blob>("/export/teacher-sheets/", { params, responseType: "blob" })

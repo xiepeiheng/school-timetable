@@ -550,7 +550,7 @@ class ExportTest(TestCase):
         self.fail(f"找不到行：{label}")
 
     def test_teacher_workbook(self):
-        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8))
+        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
         self.assertEqual(wb.sheetnames[0], "教师绩效汇总")
         self.assertIn("语文-马老师", wb.sheetnames)
         self.assertIn("班级-2601", wb.sheetnames)
@@ -598,6 +598,7 @@ class ExportTest(TestCase):
         self.assertEqual(headers[1], "星期")
         self.assertEqual(headers[-1], "合计")
         self.assertNotIn("按系数合计", headers)
+        self.assertEqual(ws.column_dimensions["B"].width, 12)
         col_early = headers.index("早读") + 1
         col_one = headers.index("一") + 1
         total_col = headers.index("合计") + 1
@@ -616,52 +617,43 @@ class ExportTest(TestCase):
         param_title = self.find_row(ws, "绩效系数计算")
         self.assertEqual(ws.cell(row=param_title + 1, column=1).value, "教师系数")
         self.assertEqual(ws.cell(row=param_title + 1, column=2).value, 1.0)
-        self.assertEqual(ws.cell(row=param_title + 2, column=1).value, "满课系数")
+        self.assertEqual(
+            ws.cell(row=param_title + 2, column=1).value, "每周满课系数"
+        )
         self.assertEqual(ws.cell(row=param_title + 2, column=2).value, 12)
         self.assertEqual(ws.cell(row=param_title + 3, column=1).value, "超额倍数")
         self.assertEqual(ws.cell(row=param_title + 3, column=2).value, 1.5)
 
-        # 按周工作量
-        weekly_title = self.find_row(ws, "按周工作量（不满一周按一周）")
-        self.assertEqual(ws.cell(row=weekly_title + 1, column=1).value, "周次")
-        weekly_row = weekly_title + 2
-        self.assertEqual(ws.cell(row=weekly_row, column=2).value, 1)
-        self.assertEqual(ws.cell(row=weekly_row, column=3).value, 1)
-        self.assertEqual(ws.cell(row=weekly_row, column=6).value, 2)
-        self.assertTrue(
-            str(ws.cell(row=weekly_row, column=7).value).startswith("=SUMIF(")
-        )
-
-        # 系数明细（按周）：2601 语文早读 0.5、课一 1.0；凌云班正科均乘 1.1
-        detail_title = self.find_row(ws, "系数明细（按周）")
+        # 系数明细：2601 语文早读 0.5、课一 1.0；凌云班正科均乘 1.1
+        detail_title = self.find_row(ws, "系数明细")
         header_row = detail_title + 1
-        self.assertEqual(ws.cell(row=header_row, column=1).value, "周次")
-        self.assertEqual(ws.cell(row=header_row, column=2).value, "节次")
-        self.assertEqual(ws.cell(row=header_row, column=5).value, "类别")
+        self.assertEqual(ws.cell(row=header_row, column=1).value, "节次")
+        self.assertEqual(ws.cell(row=header_row, column=4).value, "类别")
+        self.assertEqual(ws.cell(row=header_row, column=5).value, "日类型")
         row_early = next(
             r
             for r in range(header_row + 1, ws.max_row + 1)
-            if ws.cell(row=r, column=2).value == "早读"
-            and ws.cell(row=r, column=3).value == "2601"
+            if ws.cell(row=r, column=1).value == "早读"
+            and ws.cell(row=r, column=2).value == "2601"
         )
         row_one = next(
             r
             for r in range(header_row + 1, ws.max_row + 1)
-            if ws.cell(row=r, column=2).value == "一"
-            and ws.cell(row=r, column=3).value == "2601"
+            if ws.cell(row=r, column=1).value == "一"
+            and ws.cell(row=r, column=2).value == "2601"
         )
-        self.assertEqual(ws.cell(row=row_early, column=5).value, "自习")
-        self.assertEqual(ws.cell(row=row_early, column=6).value, "工作日")
-        self.assertEqual(ws.cell(row=row_early, column=7).value, 1)
-        self.assertEqual(ws.cell(row=row_early, column=8).value, 0.5)
-        self.assertEqual(ws.cell(row=row_early, column=9).value, 1.1)
-        self.assertEqual(ws.cell(row=row_one, column=5).value, "正课")
-        self.assertEqual(ws.cell(row=row_one, column=6).value, "工作日")
-        self.assertEqual(ws.cell(row=row_one, column=7).value, 1)
-        self.assertEqual(ws.cell(row=row_one, column=8).value, 1.0)
-        self.assertEqual(ws.cell(row=row_one, column=9).value, 1.1)
+        self.assertEqual(ws.cell(row=row_early, column=4).value, "自习")
+        self.assertEqual(ws.cell(row=row_early, column=5).value, "工作日")
+        self.assertEqual(ws.cell(row=row_early, column=6).value, 1)
+        self.assertEqual(ws.cell(row=row_early, column=7).value, 0.5)
+        self.assertEqual(ws.cell(row=row_early, column=8).value, 1.1)
+        self.assertEqual(ws.cell(row=row_one, column=4).value, "正课")
+        self.assertEqual(ws.cell(row=row_one, column=5).value, "工作日")
+        self.assertEqual(ws.cell(row=row_one, column=6).value, 1)
+        self.assertEqual(ws.cell(row=row_one, column=7).value, 1.0)
+        self.assertEqual(ws.cell(row=row_one, column=8).value, 1.1)
         self.assertTrue(
-            str(ws.cell(row=row_one, column=10).value).startswith("=$B$")
+            str(ws.cell(row=row_one, column=9).value).startswith("=$B$")
         )
 
         self.assertEqual(
@@ -678,9 +670,13 @@ class ExportTest(TestCase):
                 ws.cell(
                     row=self.find_row(ws, "系数合计（未计超额）"), column=2
                 ).value
-            ).startswith("=SUM(L")
+            ).startswith("=SUM(K")
         )
-        self.find_row(ws, "按周绩效合计")
+        self.assertEqual(
+            ws.cell(row=self.find_row(ws, "周数"), column=2).value, 4
+        )
+        self.find_row(ws, "满课阈值")
+        self.find_row(ws, "最终绩效")
 
         class_ws = wb["班级-2601"]
         self.assertEqual(
@@ -700,17 +696,16 @@ class ExportTest(TestCase):
             teacher=self.t_ma,
         )
 
-        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8))
+        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
         ws = wb["语文-马老师"]
-        detail_title = self.find_row(ws, "系数明细（按周）")
+        detail_title = self.find_row(ws, "系数明细")
         header_row = detail_title + 1
         headers = [
-            ws.cell(row=header_row, column=c).value for c in range(1, 13)
+            ws.cell(row=header_row, column=c).value for c in range(1, 12)
         ]
         self.assertEqual(
             headers,
             [
-                "周次",
                 "节次",
                 "班级",
                 "学科",
@@ -727,14 +722,14 @@ class ExportTest(TestCase):
         row_2602 = next(
             r
             for r in range(header_row + 1, ws.max_row + 1)
-            if ws.cell(row=r, column=3).value == "2602"
+            if ws.cell(row=r, column=2).value == "2602"
         )
-        self.assertEqual(ws.cell(row=row_2602, column=4).value, "数学")
-        self.assertEqual(ws.cell(row=row_2602, column=5).value, "正课")
-        self.assertEqual(ws.cell(row=row_2602, column=6).value, "工作日")
-        self.assertEqual(ws.cell(row=row_2602, column=7).value, 1)
-        self.assertEqual(ws.cell(row=row_2602, column=8).value, 1.0)
-        self.assertEqual(ws.cell(row=row_2602, column=9).value, 1.1)
+        self.assertEqual(ws.cell(row=row_2602, column=3).value, "数学")
+        self.assertEqual(ws.cell(row=row_2602, column=4).value, "正课")
+        self.assertEqual(ws.cell(row=row_2602, column=5).value, "工作日")
+        self.assertEqual(ws.cell(row=row_2602, column=6).value, 1)
+        self.assertEqual(ws.cell(row=row_2602, column=7).value, 1.0)
+        self.assertEqual(ws.cell(row=row_2602, column=8).value, 1.1)
 
     def test_timeslot_coefficients_prefilled(self):
         slot_four = TimeSlot.objects.create(
@@ -751,17 +746,17 @@ class ExportTest(TestCase):
             teacher=self.t_ma,
         )
 
-        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8))
+        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
         ws = wb["语文-马老师"]
-        detail_title = self.find_row(ws, "系数明细（按周）")
+        detail_title = self.find_row(ws, "系数明细")
         header_row = detail_title + 1
         row_four = next(
             r
             for r in range(header_row + 1, ws.max_row + 1)
-            if ws.cell(row=r, column=2).value == "四"
+            if ws.cell(row=r, column=1).value == "四"
         )
-        self.assertEqual(ws.cell(row=row_four, column=8).value, 1.2)
-        self.assertEqual(ws.cell(row=row_four, column=9).value, 1.1)
+        self.assertEqual(ws.cell(row=row_four, column=7).value, 1.2)
+        self.assertEqual(ws.cell(row=row_four, column=8).value, 1.1)
 
     def test_cross_grade_and_non_main_subject(self):
         senior = Teacher.objects.create(
@@ -786,21 +781,21 @@ class ExportTest(TestCase):
             teacher=senior,
         )
 
-        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8))
+        wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
         ws = wb["语文-陈海燕"]
         param_title = self.find_row(ws, "绩效系数计算")
         self.assertEqual(ws.cell(row=param_title + 1, column=2).value, 1.2)
 
-        detail_title = self.find_row(ws, "系数明细（按周）")
+        detail_title = self.find_row(ws, "系数明细")
         header_row = detail_title + 1
         row_music = next(
             r
             for r in range(header_row + 1, ws.max_row + 1)
-            if ws.cell(row=r, column=3).value == "2602"
-            and ws.cell(row=r, column=4).value == "音乐"
+            if ws.cell(row=r, column=2).value == "2602"
+            and ws.cell(row=r, column=3).value == "音乐"
         )
-        self.assertEqual(ws.cell(row=row_music, column=5).value, "正课")
-        self.assertEqual(ws.cell(row=row_music, column=9).value, 1.0)
+        self.assertEqual(ws.cell(row=row_music, column=4).value, "正课")
+        self.assertEqual(ws.cell(row=row_music, column=8).value, 1.0)
 
     def test_missing_report_group_raises(self):
         from common.exceptions import BusinessException
@@ -808,4 +803,4 @@ class ExportTest(TestCase):
         self.slot_1.report_group = None
         self.slot_1.save(update_fields=["report_group"])
         with self.assertRaises(BusinessException):
-            build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8))
+            build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
