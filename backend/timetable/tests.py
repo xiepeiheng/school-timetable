@@ -2,6 +2,7 @@ from datetime import date
 
 from django.test import TestCase
 
+from common.exceptions import BusinessException
 from timetable import services
 from timetable.exporting import build_teacher_workbook
 from timetable.models import (
@@ -15,6 +16,7 @@ from timetable.models import (
     TemplateEntry,
     TimeSlot,
 )
+from timetable.serializers import CourseSessionWriteSerializer
 
 
 class ServiceTestBase(TestCase):
@@ -157,6 +159,62 @@ class BatchOpsTest(ServiceTestBase):
         s = CourseSession.objects.get(date=date(2026, 9, 11), time_slot=self.slot_1)
         self.assertEqual(s.flag, CourseSession.Flag.ABNORMAL)
         self.assertEqual(s.note, "考试")
+
+    def test_clear_skips_inactive_class(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        result = services.clear_range(date(2026, 9, 7), date(2026, 9, 7))
+
+        self.assertEqual(result["deleted"], 0)
+        self.assertTrue(
+            CourseSession.objects.filter(
+                date=date(2026, 9, 7), school_class=self.c1
+            ).exists()
+        )
+
+    def test_copy_skips_inactive_class(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        result = services.copy_day(date(2026, 9, 7), date(2026, 9, 9))
+
+        self.assertEqual(result["copied"], 0)
+        self.assertFalse(CourseSession.objects.filter(date=date(2026, 9, 9)).exists())
+
+    def test_copy_keeps_inactive_class_target_history(self):
+        target_session = CourseSession.objects.create(
+            date=date(2026, 9, 9),
+            time_slot=self.slot_early,
+            school_class=self.c2,
+            subject=self.math,
+            teacher=self.t_wang,
+        )
+        self.c2.is_active = False
+        self.c2.save(update_fields=["is_active"])
+
+        services.copy_day(date(2026, 9, 7), date(2026, 9, 9))
+
+        self.assertTrue(
+            CourseSession.objects.filter(pk=target_session.pk).exists()
+        )
+
+    def test_bulk_rejects_inactive_class(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        with self.assertRaises(BusinessException):
+            services.bulk_upsert_sessions(
+                [
+                    {
+                        "date": date(2026, 9, 10),
+                        "time_slot": self.slot_4.id,
+                        "school_class": self.c1.id,
+                        "subject": self.chinese.id,
+                        "teacher": self.t_ma.id,
+                    }
+                ]
+            )
 
 
 class ApplyTemplateCellTest(ServiceTestBase):
@@ -434,6 +492,84 @@ class SwapSessionsTest(ServiceTestBase):
         with self.assertRaises(BusinessException):
             services.swap_sessions(a.id, a.id)
 
+    def test_swap_rejects_inactive_class(self):
+        a = CourseSession.objects.create(
+            date=date(2026, 9, 7),
+            time_slot=self.slot_early,
+            school_class=self.c1,
+            subject=self.chinese,
+            teacher=self.t_ma,
+        )
+        b = CourseSession.objects.create(
+            date=date(2026, 9, 8),
+            time_slot=self.slot_4,
+            school_class=self.c2,
+            subject=self.math,
+            teacher=self.t_wang,
+        )
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        with self.assertRaises(BusinessException):
+            services.swap_sessions(a.id, b.id)
+
+
+class CourseSessionWriteSerializerTest(ServiceTestBase):
+    def test_rejects_inactive_class_on_create(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        serializer = CourseSessionWriteSerializer(
+            data={
+                "date": "2026-09-07",
+                "time_slot": self.slot_early.id,
+                "school_class": self.c1.id,
+                "subject": self.chinese.id,
+                "teacher": self.t_ma.id,
+            }
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("school_class", serializer.errors)
+
+    def test_rejects_inactive_class_on_update(self):
+        session = CourseSession.objects.create(
+            date=date(2026, 9, 7),
+            time_slot=self.slot_early,
+            school_class=self.c1,
+            subject=self.chinese,
+            teacher=self.t_ma,
+        )
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        serializer = CourseSessionWriteSerializer(
+            instance=session, data={"note": "改备注"}, partial=True
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("non_field_errors", serializer.errors)
+
+    def test_rejects_moving_session_out_of_inactive_class(self):
+        session = CourseSession.objects.create(
+            date=date(2026, 9, 7),
+            time_slot=self.slot_early,
+            school_class=self.c1,
+            subject=self.chinese,
+            teacher=self.t_ma,
+        )
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        serializer = CourseSessionWriteSerializer(
+            instance=session,
+            data={"school_class": self.c2.id},
+            partial=True,
+        )
+
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("non_field_errors", serializer.errors)
+
 
 class TemplateFromWeekTest(ServiceTestBase):
     def test_requires_full_monday_sunday(self):
@@ -450,6 +586,17 @@ class TemplateFromWeekTest(ServiceTestBase):
             "拷贝模板", date(2026, 9, 7), date(2026, 9, 13)
         )
         self.assertEqual(new_tpl.entries.count(), 3)
+
+    def test_create_from_week_skips_inactive_class(self):
+        services.generate_sessions(self.tpl, date(2026, 9, 7), date(2026, 9, 13))
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+
+        new_tpl = services.create_template_from_week(
+            "停用班级不写入", date(2026, 9, 7), date(2026, 9, 13)
+        )
+
+        self.assertEqual(new_tpl.entries.count(), 0)
 
 
 class TemplateOpsTest(ServiceTestBase):
@@ -472,6 +619,31 @@ class TemplateOpsTest(ServiceTestBase):
                 date=date(2026, 9, 7), time_slot=self.slot_1
             ).exists()
         )
+
+    def test_generate_skips_inactive_classes(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+        services.generate_sessions(self.tpl, date(2026, 9, 7), date(2026, 9, 13))
+        self.assertFalse(
+            CourseSession.objects.filter(school_class=self.c1).exists()
+        )
+
+    def test_generate_overwrite_keeps_inactive_class_history(self):
+        self.c1.is_active = False
+        self.c1.save(update_fields=["is_active"])
+        session = CourseSession.objects.create(
+            date=date(2026, 9, 7),
+            time_slot=self.slot_early,
+            school_class=self.c1,
+            subject=self.chinese,
+            teacher=self.t_ma,
+        )
+
+        services.generate_sessions(
+            self.tpl, date(2026, 9, 7), date(2026, 9, 13), overwrite=True
+        )
+
+        self.assertTrue(CourseSession.objects.filter(pk=session.pk).exists())
 
     def test_bulk_entries_and_duplicate(self):
         services.bulk_upsert_template_entries(

@@ -497,7 +497,7 @@ onMounted(async () => {
             <n-switch v-model:value="fromWeekForm.is_default" />
           </n-form-item>
           <n-alert type="warning" :bordered="false">
-            将把该周（周一~周日）全部班级的课程记录另存为模板。
+            将把该周（周一~周日）全体启用班级的课程记录另存为模板。
           </n-alert>
         </n-form>
         <template #footer>

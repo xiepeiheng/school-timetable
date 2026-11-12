@@ -24,6 +24,8 @@ npm run build    # vue-tsc --noEmit + vite build
 - 新页面/组件沿用现有 Naive UI 表单、表格和模态框风格。
 - 类型定义放在 `src/api/base/type.ts` 或 `src/api/timetable/type.ts`，不要使用 `any` 绕过类型检查。
 - 当前没有 `TimeSlot.weight` / `CourseSession.weight` 字段；节次系数是 `TimeSlot.coefficient`。
+- 排课页的班级范围只显示启用班级；停用班级为只读，日常排课工具不生成、修改或删除其课程。
+- 排课页顶部使用说明在 `src/page/schedule/ScheduleHelp.vue`，默认折叠。
 - 导出页面是 `src/page/export/MonthlyExport.vue`，导出参数为：
   - `weeks`：必填正整数
   - `start` / `end`：起止日期

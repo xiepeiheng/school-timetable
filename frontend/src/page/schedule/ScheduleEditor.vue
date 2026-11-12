@@ -35,6 +35,7 @@ import WeekGrid, {
 } from "@/components/WeekGrid.vue"
 import SubjectPicker from "@/components/SubjectPicker.vue"
 import TeacherPicker from "@/components/TeacherPicker.vue"
+import ScheduleHelp from "./ScheduleHelp.vue"
 import { addDays, getMonday, WEEKDAY_NAMES, weekDates } from "@/utils/dates"
 
 const message = useMessage()
@@ -103,13 +104,9 @@ const teachingSlots = computed(() =>
 const subjectMap = computed(() =>
   Object.fromEntries(subjects.value.map((s) => [s.id, s])),
 )
+const activeClasses = computed(() => classes.value.filter((c) => c.is_active))
 const classOptions = computed(() =>
-  classes.value.map((c) => ({ label: c.name, value: c.id })),
-)
-const activeClassOptions = computed(() =>
-  classes.value
-    .filter((c) => c.is_active)
-    .map((c) => ({ label: c.name, value: c.id })),
+  activeClasses.value.map((c) => ({ label: c.name, value: c.id })),
 )
 const defaultTeacher = computed(() => {
   const map: Record<string, number> = {}
@@ -123,19 +120,31 @@ function allSlotIds() {
 
 function allSlotsComputed(form: Ref<{ slotIds: number[] }>) {
   return computed({
-    get: () =>
-      teachingSlots.value.length > 0 &&
-      form.value.slotIds.length === teachingSlots.value.length,
+    get: () => {
+      const selected = new Set(form.value.slotIds)
+      return (
+        teachingSlots.value.length > 0 &&
+        teachingSlots.value.every((s) => selected.has(s.id))
+      )
+    },
     set: (v: boolean) => {
       form.value.slotIds = v ? allSlotIds() : []
     },
   })
 }
 
-function resolveClassIds(mode: ClassMode, ids: number[]): number[] | undefined {
-  if (mode === "current") return selectedClass.value ? [selectedClass.value] : []
-  if (mode === "custom") return ids
-  return undefined // 全体
+function resolveClassIds(mode: ClassMode, ids: number[]): number[] {
+  const activeIds = activeClasses.value.map((c) => c.id)
+  if (mode === "current") {
+    return selectedClass.value && activeIds.includes(selectedClass.value)
+      ? [selectedClass.value]
+      : []
+  }
+  if (mode === "custom") {
+    const wanted = new Set(ids)
+    return activeIds.filter((id) => wanted.has(id))
+  }
+  return activeIds
 }
 
 function classScopeLabel(mode: ClassMode, ids: number[]): string {
@@ -144,15 +153,42 @@ function classScopeLabel(mode: ClassMode, ids: number[]): string {
     return `当前班（${name || "—"}）`
   }
   if (mode === "custom") return `自选 ${ids.length} 个班`
-  return "全体班级"
+  return `全体启用班级（共 ${activeClasses.value.length} 个）`
+}
+
+function validateClassScope(
+  mode: ClassMode,
+  ids: number[],
+  action: string,
+): boolean {
+  if (!activeClasses.value.length) {
+    message.warning("没有启用班级")
+    return false
+  }
+  if (mode === "current" && !selectedClass.value) {
+    message.warning("请先选择当前班级")
+    return false
+  }
+  if (mode === "custom" && !ids.length) {
+    message.warning(`请选择要${action}的班级`)
+    return false
+  }
+  if (!resolveClassIds(mode, ids).length) {
+    message.warning("没有可操作的启用班级")
+    return false
+  }
+  return true
 }
 
 function slotScopeLabel(slotIds: number[]): string {
-  if (slotIds.length === teachingSlots.value.length) return "全部时段"
-  return teachingSlots.value
-    .filter((s) => slotIds.includes(s.id))
-    .map((s) => s.name)
-    .join("、")
+  const selected = teachingSlots.value.filter((s) => slotIds.includes(s.id))
+  if (
+    teachingSlots.value.length > 0 &&
+    selected.length === teachingSlots.value.length
+  ) {
+    return "全部教学时段"
+  }
+  return selected.map((s) => s.name).join("、") || "未选择时段"
 }
 
 function cellKey(date: string, slotId: number) {
@@ -166,6 +202,11 @@ function cellSession(date: string, slotId: number) {
 function isoWeekday(date: string): number {
   const day = new Date(`${date}T00:00:00`).getDay()
   return day === 0 ? 7 : day
+}
+
+function dateWithWeekday(date: string | null): string {
+  if (!date) return "未选择"
+  return `${date} ${WEEKDAY_NAMES[isoWeekday(date) - 1]}`
 }
 
 async function loadBase() {
@@ -183,8 +224,9 @@ async function loadBase() {
   classes.value = cls.data.items
   assignments.value = asg.data.items
   templates.value = tpl.data.items
-  if (!selectedClass.value && classes.value.length) {
-    selectedClass.value = classes.value[0].id
+  const active = classes.value.filter((c) => c.is_active)
+  if (!selectedClass.value || !active.some((c) => c.id === selectedClass.value)) {
+    selectedClass.value = active[0]?.id ?? null
   }
 }
 
@@ -322,7 +364,7 @@ async function clearCell() {
   await saveCell()
 }
 
-// ── 批量补格（模板 / 指定学科） ──
+// ── 批量填充同节次（模板 / 指定学科） ──
 const batchCellModal = ref(false)
 const batchCellForm = ref<{
   source: "template" | "subject"
@@ -370,12 +412,7 @@ function validateBatchCell() {
     message.warning("请选择学科")
     return false
   }
-  if (form.classMode === "current" && !selectedClass.value) {
-    message.warning("请先选择当前班级")
-    return false
-  }
-  if (form.classMode === "custom" && !form.classIds.length) {
-    message.warning("请选择要填充的班级")
+  if (!validateClassScope(form.classMode, form.classIds, "填充")) {
     return false
   }
   return true
@@ -388,7 +425,7 @@ async function doApplyBatchCell() {
   const common = {
     target_date: cellForm.value.date,
     time_slot: cellForm.value.slotId,
-    ...(classIds ? { school_classes: classIds } : {}),
+    school_classes: classIds,
     overwrite: form.overwrite,
   }
   const res =
@@ -469,8 +506,19 @@ async function doApply() {
 function confirmApply() {
   if (!applyForm.value.template) return message.warning("请选择模板")
   const label = applyForm.value.overwrite ? "覆盖" : "仅补空"
+  const tpl = templates.value.find((t) => t.id === applyForm.value.template)
+  let extra = applyForm.value.overwrite
+    ? "覆盖会先清空本周所有班级的课程，再按模板生成；模板中没有的班级会保持空白。"
+    : "仅补空，不会删除已有课程。"
+  if (
+    applyForm.value.overwrite &&
+    tpl &&
+    tpl.class_count < activeClasses.value.length
+  ) {
+    extra += ` 当前模板包含 ${tpl.class_count} 个班级，启用班级共 ${activeClasses.value.length} 个。`
+  }
   confirmDanger(
-    `将按模板（${label}）生成 ${monday.value} ~ ${addDays(monday.value, 6)} 的课程记录，确定继续？`,
+    `将按模板（${label}）生成 ${monday.value} ~ ${addDays(monday.value, 6)} 的课程记录。${extra}确定继续？`,
     doApply,
   )
 }
@@ -512,7 +560,7 @@ function openClear() {
     end_date: addDays(monday.value, 6),
     classMode: "current",
     classIds: [],
-    slotIds: allSlotIds(),
+    slotIds: [],
   }
   clearModal.value = true
 }
@@ -521,8 +569,7 @@ async function doClear() {
   const { start_date, end_date, classMode, classIds, slotIds } = clearForm.value
   if (!start_date || !end_date)
     return message.warning("请选择开始和结束日期")
-  if (classMode === "custom" && !classIds.length)
-    return message.warning("请选择要清空的班级")
+  if (!validateClassScope(classMode, classIds, "清空")) return
   if (!slotIds.length) return message.warning("请至少选择一个时段")
   const res = await reqSessionClear({
     start_date,
@@ -530,7 +577,7 @@ async function doClear() {
     school_classes: resolveClassIds(classMode, classIds),
     time_slots: slotIds,
   })
-  message.success(`已清空 ${res.data.deleted} 条`)
+  message.success(`已删除 ${res.data.deleted} 条课程`)
   clearModal.value = false
   reload()
 }
@@ -539,11 +586,10 @@ function confirmClear() {
   const { start_date, end_date, classMode, classIds, slotIds } = clearForm.value
   if (!start_date || !end_date)
     return message.warning("请选择开始和结束日期")
-  if (classMode === "custom" && !classIds.length)
-    return message.warning("请选择要清空的班级")
+  if (!validateClassScope(classMode, classIds, "清空")) return
   if (!slotIds.length) return message.warning("请至少选择一个时段")
   confirmDanger(
-    `将对 ${classScopeLabel(classMode, classIds)} 清空 ${start_date} ~ ${end_date} 的「${slotScopeLabel(slotIds)}」，确定？`,
+    `将对 ${classScopeLabel(classMode, classIds)} 清空 ${start_date} ~ ${end_date} 的「${slotScopeLabel(slotIds)}」，删除后不能撤销，确定？`,
     doClear,
   )
 }
@@ -575,13 +621,20 @@ function openCopy() {
   copyModal.value = true
 }
 
+function swapCopyDates() {
+  const source = copyForm.value.source_date
+  copyForm.value.source_date = copyForm.value.target_date
+  copyForm.value.target_date = source
+}
+
 async function doCopy() {
   const { source_date, target_date, classMode, classIds, slotIds } =
     copyForm.value
   if (!source_date || !target_date)
     return message.warning("请选择源日期和目标日期")
-  if (classMode === "custom" && !classIds.length)
-    return message.warning("请选择要套用的班级")
+  if (source_date === target_date)
+    return message.warning("源日期和目标日期不能相同")
+  if (!validateClassScope(classMode, classIds, "套用")) return
   if (!slotIds.length) return message.warning("请至少选择一个时段")
   const res = await reqSessionCopyDay({
     source_date,
@@ -599,11 +652,12 @@ function confirmCopy() {
     copyForm.value
   if (!source_date || !target_date)
     return message.warning("请选择源日期和目标日期")
-  if (classMode === "custom" && !classIds.length)
-    return message.warning("请选择要套用的班级")
+  if (source_date === target_date)
+    return message.warning("源日期和目标日期不能相同")
+  if (!validateClassScope(classMode, classIds, "套用")) return
   if (!slotIds.length) return message.warning("请至少选择一个时段")
   confirmDanger(
-    `将把 ${source_date} 的「${slotScopeLabel(slotIds)}」套用到 ${classScopeLabel(classMode, classIds)} 的 ${target_date}，确定？`,
+    `将把 ${dateWithWeekday(source_date)} 的「${slotScopeLabel(slotIds)}」复制到 ${classScopeLabel(classMode, classIds)} 的 ${dateWithWeekday(target_date)}；目标勾选时段的现有课程会先删除，源日期不清空，确定？`,
     doCopy,
   )
 }
@@ -668,6 +722,7 @@ onMounted(async () => {
 <template>
   <div>
     <h3 class="page-title">排课</h3>
+    <ScheduleHelp />
     <div class="toolbar">
       <n-button @click="shiftWeek(-1)">上一周</n-button>
       <n-date-picker
@@ -697,6 +752,15 @@ onMounted(async () => {
       <n-button type="error" ghost @click="openClear">挖空 / 清空</n-button>
       <n-button @click="reload">刷新</n-button>
     </div>
+
+    <n-alert
+      v-if="!classOptions.length"
+      type="warning"
+      :bordered="false"
+      style="margin-bottom: 10px"
+    >
+      没有启用班级，请先在基础资料中启用班级后再排课。
+    </n-alert>
 
     <div class="legend">
       <span>图例：</span>
@@ -753,9 +817,9 @@ onMounted(async () => {
           </n-form-item>
         </n-form>
         <template #footer>
-          <n-space justify="end">
+          <n-space justify="end" :wrap="true">
             <n-button type="info" ghost @click="openBatchCell">
-              批量补格
+              批量填充同节次
             </n-button>
             <n-button type="error" ghost @click="clearCell">清空该格</n-button>
             <n-button @click="cellModal = false">取消</n-button>
@@ -765,14 +829,14 @@ onMounted(async () => {
       </n-card>
     </n-modal>
 
-    <!-- 批量补格 -->
+    <!-- 批量填充同节次 -->
     <n-modal v-model:show="batchCellModal">
       <n-card
         style="width: 560px; max-width: 94vw"
-        :title="`批量补格：${cellForm.date} ${cellForm.slotName}`"
+        :title="`批量填充同节次：${cellForm.date} ${cellForm.slotName}`"
       >
         <n-alert type="info" :bordered="false" style="margin-bottom: 12px">
-          按模板中某个星期几的该节次，或直接指定学科，填充当前格子对应的日期和节次。
+          把这一格的内容按模板中某个星期几的该节次，或按指定学科，填充到其他班级的同一节次。
           默认只补空格；模板中没有的班级会跳过。
         </n-alert>
         <n-form>
@@ -806,7 +870,7 @@ onMounted(async () => {
           <n-form-item label="班级范围">
             <n-radio-group v-model:value="batchCellForm.classMode">
               <n-radio value="current">当前班</n-radio>
-              <n-radio value="all">全体班</n-radio>
+              <n-radio value="all">全体启用班</n-radio>
               <n-radio value="custom">自选班</n-radio>
             </n-radio-group>
           </n-form-item>
@@ -816,7 +880,7 @@ onMounted(async () => {
           >
             <n-select
               v-model:value="batchCellForm.classIds"
-              :options="activeClassOptions"
+              :options="classOptions"
               multiple
               placeholder="请选择班级"
             />
@@ -922,6 +986,17 @@ onMounted(async () => {
           <n-alert type="info" :bordered="false">
             将按模板生成 {{ monday }} ~ {{ addDays(monday, 6) }} 的课程记录。
           </n-alert>
+          <n-alert
+            v-if="applyForm.overwrite"
+            type="warning"
+            :bordered="false"
+            style="margin-top: 8px"
+          >
+            覆盖会先清空本周所有班级的课程，再按模板生成；模板中没有的班级会保持空白。
+          </n-alert>
+          <n-alert v-else type="info" :bordered="false" style="margin-top: 8px">
+            仅补空：只填空格，不删除已有课程。
+          </n-alert>
         </n-form>
         <template #footer>
           <n-space justify="end">
@@ -946,7 +1021,7 @@ onMounted(async () => {
             <n-switch v-model:value="tplForm.is_default" />
           </n-form-item>
           <n-alert type="warning" :bordered="false">
-            范围必须是完整周一~周日，将保存全体班级。
+            范围必须是完整周一~周日，将保存全体启用班级。
           </n-alert>
         </n-form>
         <template #footer>
@@ -960,14 +1035,17 @@ onMounted(async () => {
 
     <!-- 挖空 / 清空 -->
     <n-modal v-model:show="clearModal">
-      <n-card style="width: 560px; max-width: 94vw" title="挖空 / 清空">
+      <n-card style="width: 560px; max-width: 94vw" title="挖空 / 清空课程">
+        <n-alert type="warning" :bordered="false" style="margin-bottom: 12px">
+          勾选的时段会被删除，删除后不能撤销。
+        </n-alert>
         <n-form>
           <n-form-item label="班级范围">
             <n-radio-group v-model:value="clearForm.classMode">
               <n-space>
                 <n-radio value="current">当前班</n-radio>
-                <n-radio value="all">全体</n-radio>
-                <n-radio value="custom">自选</n-radio>
+                <n-radio value="all">全体启用班</n-radio>
+                <n-radio value="custom">自选班</n-radio>
               </n-space>
             </n-radio-group>
           </n-form-item>
@@ -981,9 +1059,17 @@ onMounted(async () => {
               <n-date-picker v-model:formatted-value="clearForm.end_date" value-format="yyyy-MM-dd" />
             </n-space>
           </n-form-item>
-          <n-form-item label="时段">
+          <n-form-item label="勾选要删除的时段">
             <div style="width: 100%">
-              <n-checkbox v-model:checked="clearAllSlots">全选</n-checkbox>
+              <n-space align="center" :size="12">
+                <n-checkbox v-model:checked="clearAllSlots">全选</n-checkbox>
+                <n-button text size="tiny" @click="clearForm.slotIds = []">
+                  全不选
+                </n-button>
+                <span class="slot-count">
+                  已选 {{ clearForm.slotIds.length }} / {{ teachingSlots.length }}
+                </span>
+              </n-space>
               <n-checkbox-group v-model:value="clearForm.slotIds" style="margin-top: 8px">
                 <n-space>
                   <n-checkbox
@@ -1000,7 +1086,7 @@ onMounted(async () => {
         <template #footer>
           <n-space justify="end">
             <n-button @click="clearModal = false">取消</n-button>
-            <n-button type="error" @click="confirmClear">清空</n-button>
+            <n-button type="error" @click="confirmClear">删除所选课程</n-button>
           </n-space>
         </template>
       </n-card>
@@ -1008,29 +1094,65 @@ onMounted(async () => {
 
     <!-- 套用某天的课 -->
     <n-modal v-model:show="copyModal">
-      <n-card style="width: 560px; max-width: 94vw" title="套用某天的课">
+      <n-card
+        style="width: 620px; max-width: 94vw"
+        title="套用某天的课（复制到另一天）"
+      >
         <n-form>
           <n-form-item label="班级范围">
             <n-radio-group v-model:value="copyForm.classMode">
               <n-space>
                 <n-radio value="current">当前班</n-radio>
-                <n-radio value="all">全体</n-radio>
-                <n-radio value="custom">自选</n-radio>
+                <n-radio value="all">全体启用班</n-radio>
+                <n-radio value="custom">自选班</n-radio>
               </n-space>
             </n-radio-group>
           </n-form-item>
           <n-form-item v-if="copyForm.classMode === 'custom'" label="选择班级">
             <n-select v-model:value="copyForm.classIds" :options="classOptions" multiple />
           </n-form-item>
-          <n-form-item label="源日期">
-            <n-date-picker v-model:formatted-value="copyForm.source_date" value-format="yyyy-MM-dd" />
+          <n-form-item label="复制方向">
+            <div class="copy-direction">
+              <div class="copy-side">
+                <span class="copy-side-label">从（源日期，不会被清空）</span>
+                <n-date-picker
+                  v-model:formatted-value="copyForm.source_date"
+                  value-format="yyyy-MM-dd"
+                  style="width: 100%"
+                />
+                <span class="copy-weekday">{{ dateWithWeekday(copyForm.source_date) }}</span>
+              </div>
+              <n-button
+                quaternary
+                circle
+                size="small"
+                title="交换源日期和目标日期"
+                @click="swapCopyDates"
+              >
+                ⇄
+              </n-button>
+              <div class="copy-side">
+                <span class="copy-side-label">到（目标日期，勾选时段会先清空）</span>
+                <n-date-picker
+                  v-model:formatted-value="copyForm.target_date"
+                  value-format="yyyy-MM-dd"
+                  style="width: 100%"
+                />
+                <span class="copy-weekday">{{ dateWithWeekday(copyForm.target_date) }}</span>
+              </div>
+            </div>
           </n-form-item>
-          <n-form-item label="目标日期">
-            <n-date-picker v-model:formatted-value="copyForm.target_date" value-format="yyyy-MM-dd" />
-          </n-form-item>
-          <n-form-item label="时段">
+          <n-form-item label="勾选要复制的时段">
             <div style="width: 100%">
-              <n-checkbox v-model:checked="copyAllSlots">全选</n-checkbox>
+              <n-space align="center" :size="12">
+                <n-checkbox v-model:checked="copyAllSlots">全选</n-checkbox>
+                <n-button text size="tiny" @click="copyForm.slotIds = []">
+                  全不选
+                </n-button>
+                <span class="slot-count">
+                  已选 {{ copyForm.slotIds.length }} / {{ teachingSlots.length }}
+                </span>
+              </n-space>
               <n-checkbox-group v-model:value="copyForm.slotIds" style="margin-top: 8px">
                 <n-space>
                   <n-checkbox
@@ -1044,7 +1166,7 @@ onMounted(async () => {
             </div>
           </n-form-item>
           <n-alert type="warning" :bordered="false">
-            会把「源日期」所选时段的课，覆盖到「目标日期」所选范围（目标这些格先清空再套用）。
+            只更新勾选的时段，未勾选的时段保持原样。目标日期勾选时段的现有课程会先删除；源日期不会被清空。源日期对应时段没有课时，目标这些格也会被清空。
           </n-alert>
         </n-form>
         <template #footer>
@@ -1087,5 +1209,31 @@ onMounted(async () => {
   width: 12px;
   height: 12px;
   border-radius: 2px;
+}
+.copy-direction {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.copy-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 200px;
+}
+.copy-side-label {
+  font-size: 13px;
+  color: #666;
+}
+.copy-weekday {
+  font-size: 12px;
+  color: #999;
+}
+.slot-count {
+  font-size: 12px;
+  color: #999;
 }
 </style>

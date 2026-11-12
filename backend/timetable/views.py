@@ -313,6 +313,8 @@ class CourseSessionViewSet(viewsets.ModelViewSet):
         return CourseSessionReadSerializer
 
     def perform_destroy(self, instance):
+        if not instance.school_class.is_active:
+            raise BusinessException(message="班级已停用，不能删除课程")
         instance.delete()
 
     @action(detail=False, methods=["post"])

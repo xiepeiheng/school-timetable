@@ -288,6 +288,19 @@ class CourseSessionWriteSerializer(serializers.ModelSerializer):
             "note",
         ]
 
+    def validate_school_class(self, value):
+        if value is not None and not value.is_active:
+            raise serializers.ValidationError("班级已停用，不能排课或删课")
+        return value
+
+    def validate(self, attrs):
+        current_class = getattr(self.instance, "school_class", None)
+        new_class = attrs.get("school_class", current_class)
+        for school_class in (current_class, new_class):
+            if school_class is not None and not school_class.is_active:
+                raise serializers.ValidationError("班级已停用，不能排课或删课")
+        return attrs
+
 
 class CourseSessionBulkWriteItemSerializer(serializers.Serializer):
     date = serializers.DateField()

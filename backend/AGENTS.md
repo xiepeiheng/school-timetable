@@ -29,6 +29,7 @@
 - `TimeSlot.coefficient`：节次固有系数（0.5 / 1.0 / 1.2）。
 - `Subject.is_main`：区分正科/副科。
 - `SchoolClass.is_key_class`：2601/2602 为凌云班。
+- `SchoolClass.is_active=False` 后为只读：日常排课工具不再生成、修改或删除该班课程；历史记录保留。
 - `Teacher.is_cross_grade`：跨年级教师 1.2。
 - `Teacher.full_load_score`：每周满课系数 12 或 14。
 - 已无 `TimeSlot.weight` 和 `CourseSession.weight`。

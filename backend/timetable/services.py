@@ -44,14 +44,16 @@ def generate_sessions(
     }
     by_weekday: dict[int, list[TemplateEntry]] = defaultdict(list)
     for entry in template.entries.select_related("time_slot").filter(
-        time_slot__is_active=True
+        time_slot__is_active=True, school_class__is_active=True
     ):
         by_weekday[entry.weekday].append(entry)
 
     created = updated = skipped = 0
     for day in daterange(start, end):
         if overwrite:
-            CourseSession.objects.filter(date=day).delete()
+            CourseSession.objects.filter(
+                date=day, school_class__is_active=True
+            ).delete()
         for entry in by_weekday.get(day.isoweekday(), []):
             teacher_id = assignments.get((entry.school_class_id, entry.subject_id))
             defaults = {
@@ -102,7 +104,9 @@ def create_template_from_week(
         ScheduleTemplate.objects.exclude(pk=template.pk).update(is_default=False)
 
     sessions = CourseSession.objects.filter(
-        date__range=(start, end), time_slot__is_active=True
+        date__range=(start, end),
+        time_slot__is_active=True,
+        school_class__is_active=True,
     ).select_related("school_class", "time_slot", "subject")
     entries = [
         TemplateEntry(
@@ -178,7 +182,9 @@ def clear_range(
     school_class_ids: list[int] | None = None,
     time_slot_ids: list[int] | None = None,
 ) -> dict:
-    qs = CourseSession.objects.filter(date__range=(start, end))
+    qs = CourseSession.objects.filter(
+        date__range=(start, end), school_class__is_active=True
+    )
     if school_class_ids:
         qs = qs.filter(school_class_id__in=school_class_ids)
     if time_slot_ids:
@@ -194,14 +200,18 @@ def copy_day(
     school_class_ids: list[int] | None = None,
     time_slot_ids: list[int] | None = None,
 ) -> dict:
-    source_qs = CourseSession.objects.filter(date=source)
+    source_qs = CourseSession.objects.filter(
+        date=source, school_class__is_active=True
+    )
     if school_class_ids:
         source_qs = source_qs.filter(school_class_id__in=school_class_ids)
     if time_slot_ids:
         source_qs = source_qs.filter(time_slot_id__in=time_slot_ids)
     source_sessions = list(source_qs)
 
-    target_qs = CourseSession.objects.filter(date=target)
+    target_qs = CourseSession.objects.filter(
+        date=target, school_class__is_active=True
+    )
     if school_class_ids:
         target_qs = target_qs.filter(school_class_id__in=school_class_ids)
     if time_slot_ids:
@@ -378,6 +388,16 @@ def apply_subject_cell(
 @transaction.atomic
 def bulk_upsert_sessions(items: list[dict]) -> dict:
     """按格子批量写入/清空课程记录。subject 为空表示清空该格。"""
+    class_ids = {item["school_class"] for item in items}
+    if class_ids:
+        active_ids = set(
+            SchoolClass.objects.filter(
+                id__in=class_ids, is_active=True
+            ).values_list("id", flat=True)
+        )
+        if class_ids - active_ids:
+            raise BusinessException(message="班级已停用，不能排课或删课")
+
     created = updated = deleted = 0
     for item in items:
         key = {
@@ -420,6 +440,9 @@ def swap_sessions(id_a: int, id_b: int) -> dict:
         ).get(pk=id_b)
     except CourseSession.DoesNotExist:
         raise BusinessException(message="课程记录不存在")
+
+    if not a.school_class.is_active or not b.school_class.is_active:
+        raise BusinessException(message="班级已停用，不能换课")
 
     def desc(s: CourseSession) -> str:
         weekday = "一二三四五六日"[s.date.isoweekday() - 1]
