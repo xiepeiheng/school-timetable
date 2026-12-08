@@ -168,7 +168,7 @@ onMounted(async () => {
           <n-form-item label="每周满课系数">
             <n-input-number
               v-model:value="form.full_load_score"
-              :min="1"
+              :min="0"
               :precision="0"
             />
           </n-form-item>

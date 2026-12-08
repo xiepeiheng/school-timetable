@@ -43,7 +43,7 @@ class Teacher(models.Model):
     is_cross_grade = models.BooleanField(default=False, help_text="跨年级教师系数 1.2")
     full_load_score = models.PositiveSmallIntegerField(
         default=12,
-        validators=[MinValueValidator(1)],
+        validators=[MinValueValidator(0)],
         help_text="每周满课系数",
     )
     is_active = models.BooleanField(default=True)

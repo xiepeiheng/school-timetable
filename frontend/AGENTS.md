@@ -29,7 +29,7 @@ npm run build    # vue-tsc --noEmit + vite build
 - 导出页面是 `src/page/export/MonthlyExport.vue`，导出参数为：
   - `weeks`：必填正整数
   - `start` / `end`：起止日期
-- 教师绩效汇总的前四列是不含超额的系数绩效，总绩效不是前四列相加。
+- 教师绩效汇总的前四列是不含超额的系数绩效，超代绩效 = 总绩效 - 前四列，前四列 + 超代绩效 = 总绩效。
 
 ## 修改后
 

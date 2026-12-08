@@ -16,7 +16,33 @@ from timetable.models import (
     TemplateEntry,
     TimeSlot,
 )
-from timetable.serializers import CourseSessionWriteSerializer
+from timetable.serializers import CourseSessionWriteSerializer, TeacherWriteSerializer
+
+
+class TeacherSerializerTest(TestCase):
+    def setUp(self):
+        self.subject = Subject.objects.create(name="语文", sort_order=1)
+
+    def test_full_load_score_allows_zero(self):
+        serializer = TeacherWriteSerializer(
+            data={
+                "name": "零系数老师",
+                "subject": self.subject.id,
+                "full_load_score": 0,
+            }
+        )
+        self.assertTrue(serializer.is_valid(), serializer.errors)
+
+    def test_full_load_score_rejects_negative(self):
+        serializer = TeacherWriteSerializer(
+            data={
+                "name": "负数老师",
+                "subject": self.subject.id,
+                "full_load_score": -1,
+            }
+        )
+        self.assertFalse(serializer.is_valid())
+        self.assertIn("full_load_score", serializer.errors)
 
 
 class ServiceTestBase(TestCase):
@@ -729,7 +755,7 @@ class ExportTest(TestCase):
 
         summary = wb["教师绩效汇总"]
         self.assertEqual(
-            [summary.cell(row=1, column=c).value for c in range(1, 8)],
+            [summary.cell(row=1, column=c).value for c in range(1, 9)],
             [
                 "任教科目",
                 "姓名",
@@ -737,6 +763,7 @@ class ExportTest(TestCase):
                 "周一至周五自习绩效",
                 "周六日正课绩效",
                 "周六日自习绩效",
+                "超代绩效",
                 "总绩效",
             ],
         )
@@ -746,8 +773,11 @@ class ExportTest(TestCase):
             self.assertTrue(
                 str(summary.cell(row=2, column=c).value).startswith("=SUMIFS(")
             )
+        self.assertEqual(
+            summary.cell(row=2, column=7).value, "=H2-SUM(C2:F2)"
+        )
         self.assertTrue(
-            str(summary.cell(row=2, column=7).value).startswith(
+            str(summary.cell(row=2, column=8).value).startswith(
                 "='语文-马老师'!$B$"
             )
         )

@@ -31,7 +31,7 @@
 - `SchoolClass.is_key_class`：2601/2602 为凌云班。
 - `SchoolClass.is_active=False` 后为只读：日常排课工具不再生成、修改或删除该班课程；历史记录保留。
 - `Teacher.is_cross_grade`：跨年级教师 1.2。
-- `Teacher.full_load_score`：每周满课系数 12 或 14。
+- `Teacher.full_load_score`：每周满课系数 12 或 14，允许 0（全部课时按超额计算）。
 - 已无 `TimeSlot.weight` 和 `CourseSession.weight`。
 
 ## 导出约定
@@ -39,7 +39,7 @@
 - 只保留 `GET /api/export/teacher-sheets/?start=YYYY-MM-DD&end=YYYY-MM-DD&weeks=<正整数>`。
 - `weeks` 必填，阈值 = `weeks × teacher.full_load_score`。
 - 教师页签：每日课表、任课统计、系数明细（节次×班级×学科×类别×日类型）、绩效结果。
-- 第一个页签为 `教师绩效汇总`，总绩效引用教师页签最终绩效，不是前几列相加。
+- 第一个页签为 `教师绩效汇总`，列为前四列系数绩效、超代绩效、总绩效；超代绩效 = 总绩效 - 前四列，总绩效引用教师页签最终绩效，不是前几列相加。
 - 没有按周工作量表，也没有月度课时导出。
 
 ## 常用命令

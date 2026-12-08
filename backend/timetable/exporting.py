@@ -562,6 +562,7 @@ def _write_summary_sheet(ws, rows):
         "周一至周五自习绩效",
         "周六日正课绩效",
         "周六日自习绩效",
+        "超代绩效",
         "总绩效",
     ]
     for col, head in enumerate(headers, start=1):
@@ -598,30 +599,31 @@ def _write_summary_sheet(ws, rows):
             column=6,
             value=f'=SUMIFS({ref("K")},{ref("D")},"自习",{ref("E")},"周末")',
         )
+        ws.cell(row=r, column=7, value=f"=H{r}-SUM(C{r}:F{r})")
         ws.cell(
             row=r,
-            column=7,
+            column=8,
             value="="
             + _excel_sheet_ref(
                 row["sheet_title"], f"$B${row['final_row']}"
             ),
         )
-        for c in range(3, 8):
+        for c in range(3, 9):
             ws.cell(row=r, column=c).number_format = "0.000"
 
     nrows = 1 + len(rows)
     for r in range(1, nrows + 1):
-        for c in range(1, 8):
+        for c in range(1, 9):
             cell = ws.cell(row=r, column=c)
             cell.border = _BORDER
             cell.alignment = _CENTER
-    for c in range(1, 8):
+    for c in range(1, 9):
         ws.cell(row=1, column=c).font = Font(bold=True)
 
     ws.row_dimensions[1].height = 28
     ws.column_dimensions["A"].width = 12
     ws.column_dimensions["B"].width = 12
-    for c in range(3, 8):
+    for c in range(3, 9):
         ws.column_dimensions[get_column_letter(c)].width = 20
     ws.freeze_panes = "C2"
 
