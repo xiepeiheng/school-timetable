@@ -1,7 +1,7 @@
 """教师个人课表导出。
 
 每个教师一个页签：每日课表、按节次/按学科统计、绩效系数计算。
-教师页签之后是每个启用班级的课表；工作簿第一个页签是教师绩效汇总。
+教师页签之后是每个启用班级的课表；工作簿前两个页签是教师绩效汇总和领导用绩效。
 """
 
 from collections import defaultdict
@@ -378,11 +378,16 @@ def _write_coefficient_block(
     ws.cell(row=coeff_row, column=2).fill = _CALC_FILL
     ws.cell(row=coeff_row, column=2).number_format = "0.000"
 
+    weeks_cell = _excel_sheet_ref(ws.title, f"$B${weeks_row}")
+    full_load_cell = _excel_sheet_ref(
+        ws.title, f"$B${param_rows['每周满课系数']}"
+    )
     return {
         "note_start": final_row + 2,
         "final_row": final_row,
         "detail_first": first_detail_row,
         "detail_last": detail_end_row,
+        "threshold_ref": f"{weeks_cell}*{full_load_cell}",
         **category_counts,
     }
 
@@ -611,7 +616,55 @@ def _write_summary_sheet(ws, rows):
         for c in range(3, 9):
             ws.cell(row=r, column=c).number_format = "0.000"
 
-    nrows = 1 + len(rows)
+    _style_summary_sheet(ws, 1 + len(rows))
+
+
+def _write_leader_summary_sheet(ws, rows, summary_title="教师绩效汇总"):
+    """领导口径：周一至周五正课绩效封顶为满课阈值，超出部分转入超代绩效。"""
+    headers = [
+        "任教科目",
+        "姓名",
+        "周一至周五正课绩效",
+        "周一至周五自习绩效",
+        "周六日正课绩效",
+        "周六日自习绩效",
+        "超代绩效",
+        "总绩效",
+    ]
+    for col, head in enumerate(headers, start=1):
+        ws.cell(row=1, column=col, value=head)
+
+    for i, row in enumerate(rows):
+        r = 2 + i
+
+        def main_ref(col: str) -> str:
+            return _excel_sheet_ref(summary_title, f"{col}{r}")
+
+        ws.cell(row=r, column=1, value=f"={main_ref('A')}")
+        ws.cell(row=r, column=2, value=f"={main_ref('B')}")
+        ws.cell(
+            row=r,
+            column=3,
+            value=f"=MIN({main_ref('C')},{row['threshold_ref']})",
+        )
+        for col, target in (("D", 4), ("E", 5), ("F", 6)):
+            ws.cell(row=r, column=target, value=f"={main_ref(col)}")
+        ws.cell(row=r, column=7, value=f"=H{r}-SUM(C{r}:F{r})")
+        ws.cell(row=r, column=8, value=f"={main_ref('H')}")
+        for c in range(3, 9):
+            ws.cell(row=r, column=c).number_format = "0.000"
+
+    _style_summary_sheet(ws, 1 + len(rows))
+    note_row = 2 + len(rows) + 1
+    ws.cell(
+        row=note_row,
+        column=1,
+        value="说明：周一至周五正课绩效最高为 周数 × 每周满课系数，"
+        "超出部分计入超代绩效；总绩效与主表一致。",
+    )
+
+
+def _style_summary_sheet(ws, nrows):
     for r in range(1, nrows + 1):
         for c in range(1, 9):
             cell = ws.cell(row=r, column=c)
@@ -694,7 +747,7 @@ def build_teacher_workbook(
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
 
-    used: set[str] = {"教师绩效汇总"}
+    used: set[str] = {"教师绩效汇总", "领导用绩效"}
     summary_rows = []
 
     for teacher in Teacher.objects.filter(is_active=True).select_related("subject"):
@@ -739,4 +792,5 @@ def build_teacher_workbook(
         _write_class_sheet(ws, klass, days, slots, by_class.get(klass.id, {}))
 
     _write_summary_sheet(wb.create_sheet("教师绩效汇总", 0), summary_rows)
+    _write_leader_summary_sheet(wb.create_sheet("领导用绩效", 1), summary_rows)
     return wb

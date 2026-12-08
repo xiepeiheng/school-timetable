@@ -750,6 +750,7 @@ class ExportTest(TestCase):
     def test_teacher_workbook(self):
         wb = build_teacher_workbook(date(2026, 9, 7), date(2026, 9, 8), 4)
         self.assertEqual(wb.sheetnames[0], "教师绩效汇总")
+        self.assertEqual(wb.sheetnames[1], "领导用绩效")
         self.assertIn("语文-马老师", wb.sheetnames)
         self.assertIn("班级-2601", wb.sheetnames)
 
@@ -781,6 +782,37 @@ class ExportTest(TestCase):
                 "='语文-马老师'!$B$"
             )
         )
+
+        leader = wb["领导用绩效"]
+        self.assertEqual(
+            [leader.cell(row=1, column=c).value for c in range(1, 9)],
+            [
+                "任教科目",
+                "姓名",
+                "周一至周五正课绩效",
+                "周一至周五自习绩效",
+                "周六日正课绩效",
+                "周六日自习绩效",
+                "超代绩效",
+                "总绩效",
+            ],
+        )
+        self.assertEqual(leader.cell(row=2, column=1).value, "='教师绩效汇总'!A2")
+        self.assertEqual(leader.cell(row=2, column=2).value, "='教师绩效汇总'!B2")
+        teacher_ws = wb["语文-马老师"]
+        weeks_row = self.find_row(teacher_ws, "周数")
+        full_load_row = self.find_row(teacher_ws, "绩效系数计算") + 2
+        self.assertEqual(
+            leader.cell(row=2, column=3).value,
+            f"=MIN('教师绩效汇总'!C2,"
+            f"'语文-马老师'!$B${weeks_row}*'语文-马老师'!$B${full_load_row})",
+        )
+        self.assertEqual(leader.cell(row=2, column=4).value, "='教师绩效汇总'!D2")
+        self.assertEqual(leader.cell(row=2, column=5).value, "='教师绩效汇总'!E2")
+        self.assertEqual(leader.cell(row=2, column=6).value, "='教师绩效汇总'!F2")
+        self.assertEqual(leader.cell(row=2, column=7).value, "=H2-SUM(C2:F2)")
+        self.assertEqual(leader.cell(row=2, column=8).value, "='教师绩效汇总'!H2")
+
         self.assertNotIn(
             "王老师",
             [
